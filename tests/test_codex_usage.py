@@ -257,6 +257,58 @@ class CodexUsageTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_PROMPT_MARKER", (output / "report.md").read_text())
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.folder.glob("*.jsonl")})
 
+    def test_chat_output_is_compact_consistent_and_creates_no_reports(self):
+        self.tree()
+        cmd = [sys.executable, "-B", str(Path(codex_usage.__file__)), "root",
+               "--sessions-dir", str(self.folder), "--until", "2026-11-27T10:00:30Z",
+               "--format", "chat"]
+        before = set(self.folder.iterdir())
+        first = subprocess.run(cmd, capture_output=True, text=True)
+        second = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        self.assertEqual(set(self.folder.iterdir()), before)
+        self.assertTrue(first.stdout.startswith("| Показатель | Значение |"))
+        for required in ("**Агенты**", "**Модели**", "/root/child", "/root/grandchild",
+                         "Вход / кэш", "Выход / рассуждения", "| Всего токенов | 191 |"):
+            self.assertIn(required, first.stdout)
+        self.assertNotIn("**Качество данных**", first.stdout)
+        self.assertNotIn("**Агенты с несколькими моделями**", first.stdout)
+
+    def test_chat_output_formats_large_numbers_and_long_durations(self):
+        self.rollout("root", [self.event(0, "task_started"), self.row(0, "turn_context", model="alpha"),
+                     self.usage(1, "root", "r1", 59325792, 58687360, 118527, 48532),
+                     self.event(2, "task_complete")])
+        report = self.report(until="2026-11-27T10:00:05Z")
+        report["totals"]["elapsed_seconds"] = 4944.01
+        report["totals"]["agent_seconds"] = 4510.598
+        rendered = codex_usage.chat_report(report)
+        self.assertIn("| Всего токенов | 59,44 млн |", rendered)
+        self.assertIn("59,33 млн / 58,69 млн", rendered)
+        self.assertIn("118,53 тыс. / 48,53 тыс.", rendered)
+        self.assertIn("| Длительность работы с паузами | 1 ч 22 мин |", rendered)
+        self.assertIn("| Сумма времени агентов | 1 ч 15 мин |", rendered)
+
+    def test_chat_output_marks_running_agent_and_missing_counters(self):
+        self.rollout("root", [self.event(0, "task_started"), self.row(1, "turn_context", model="alpha"),
+                     self.usage(2, "root", "r1", 100, 80, 10)])
+        report = self.report(until="2026-11-27T10:00:05Z")
+        report["agents"][0]["tokens"]["cached_input_tokens"] = None
+        rendered = codex_usage.chat_report(report)
+        self.assertIn("основной (работает)", rendered)
+        self.assertIn("недоступно", rendered)
+        self.assertIn("работа продолжается", rendered)
+
+    def test_chat_output_shows_multiple_models_without_hiding_unknown_usage(self):
+        self.switching_models()
+        report = self.report(until="2026-11-27T10:00:12Z")
+        report["totals"]["model_usage"].append({"model": None, "agent_count": 1, "agent_seconds": 1,
+            "tokens": {"input_tokens": 10, "cached_input_tokens": 5, "output_tokens": 1,
+                       "reasoning_output_tokens": 0, "total_tokens": 11}})
+        rendered = codex_usage.chat_report(report)
+        self.assertIn("**Агенты с несколькими моделями**", rendered)
+        self.assertIn("| недоступно | 1 |", rendered)
+
     def test_copied_skill_runs_without_repository(self):
         self.tree()
         skill_source = Path(__file__).resolve().parents[1] / "skills" / "codex-usage"

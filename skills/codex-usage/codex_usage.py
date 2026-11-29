@@ -404,6 +404,105 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
+def chat_report(report):
+    """Render a compact, consistent Russian report without writing files."""
+    def cell(item):
+        return "недоступно" if item is None else str(item).replace("|", "\\|").replace("\n", " ")
+
+    def amount(number):
+        if number is None:
+            return "недоступно"
+        if number < 1000:
+            return str(number)
+        if number >= 999995:
+            return f"{number / 1000000:.2f}".replace(".", ",") + " млн"
+        return f"{number / 1000:.2f}".replace(".", ",") + " тыс."
+
+    def duration(seconds):
+        if seconds is None:
+            return "недоступно"
+        if seconds >= 3597:
+            mins = int(seconds / 60 + 0.5)
+            return f"{mins // 60} ч {mins % 60:02d} мин"
+        if 0 < seconds < 0.3:
+            return "<0,01 мин"
+        return f"{seconds / 60:.2f}".replace(".", ",") + " мин"
+
+    def token(entry, key):
+        return amount((entry.get("tokens") or {}).get(key))
+
+    def table(headers, rows):
+        return ["| " + " | ".join(headers) + " |",
+                "| " + " | ".join("---" for _ in headers) + " |", *(
+                    "| " + " | ".join(map(str, row)) + " |" for row in rows)]
+
+    def usage_columns(entry):
+        return [token(entry, "total_tokens"),
+                token(entry, "input_tokens") + " / " + token(entry, "cached_input_tokens"),
+                token(entry, "output_tokens") + " / " + token(entry, "reasoning_output_tokens")]
+
+    total, agents = report["totals"], report["agents"]
+    overall = [("Агенты", cell(total.get("agent_count"))),
+               ("Длительность работы с паузами", duration(total.get("elapsed_seconds"))),
+               ("Активное время без пересечений", duration(total.get("active_wall_seconds"))),
+               ("Сумма времени агентов", duration(total.get("agent_seconds"))),
+               ("Всего токенов", token(total, "total_tokens")),
+               ("Вход / из кэша", token(total, "input_tokens") + " / " + token(total, "cached_input_tokens")),
+               ("Выход / рассуждения", token(total, "output_tokens") + " / " + token(total, "reasoning_output_tokens"))]
+    cache_write = (total.get("tokens") or {}).get("cache_write_input_tokens")
+    if cache_write not in (None, 0):
+        overall.append(("Запись в кэш", amount(cache_write)))
+    lines = table(["Показатель", "Значение"], overall)
+    statuses = {"running": "работает", "interrupted": "прерван", "missing": "нет журнала", "unknown": "статус неизвестен"}
+    agent_rows, split_rows = [], []
+    for agent in agents:
+        name = "основной" if agent.get("parent_id") is None else (agent.get("agent_path") or agent.get("thread_id"))
+        status = statuses.get(agent.get("status"))
+        if status:
+            name += f" ({status})"
+        models = ", ".join(cell(model) for model in agent.get("models", [])) or "неизвестна"
+        agent_rows.append([cell(name), models, duration(agent.get("active_seconds")), *usage_columns(agent)])
+        known_models = [m for m in agent.get("model_usage", []) if m.get("model") is not None]
+        if len(known_models) > 1:
+            for model in agent.get("model_usage", []):
+                if model.get("model") is not None or model.get("tokens") is not None:
+                    split_rows.append([cell(name), cell(model.get("model")), duration(model.get("active_seconds")), *usage_columns(model)])
+    headers = ["Агент", "Модель", "Время", "Токены", "Вход / кэш", "Выход / рассуждения"]
+    lines += ["", "**Агенты**", ""] + table(headers, agent_rows)
+    if split_rows:
+        lines += ["", "**Агенты с несколькими моделями**", ""] + table(headers, split_rows)
+    model_rows = []
+    unknown_time = None
+    for model in total.get("model_usage", []):
+        if model.get("model") is None and model.get("tokens") is None:
+            unknown_time = model.get("agent_seconds")
+            continue
+        model_rows.append([cell(model.get("model")), cell(model.get("agent_count")),
+                           duration(model.get("agent_seconds")), *usage_columns(model)])
+    lines += ["", "**Модели**", ""] + table(
+        ["Модель", "Агенты", "Сумма времени", "Токены", "Вход / кэш", "Выход / рассуждения"], model_rows)
+    lines += ["", "Кэш входит во вход, рассуждения — в выход. Время включает инструменты и ожидание."]
+    notes = []
+    if unknown_time:
+        notes.append(f"{duration(unknown_time)} суммарного времени не привязано к модели")
+    if total.get("usage_complete") is not True:
+        notes.append("данные о токенах неполные или их полнота неизвестна")
+    if total.get("timing_complete") is not True:
+        notes.append("данные о времени неполные или их полнота неизвестна")
+    if total.get("model_attribution_complete") is not True and not unknown_time:
+        notes.append("привязка к моделям неполная или её полнота неизвестна")
+    if any(agent.get("status") == "running" for agent in agents):
+        notes.append("работа продолжается, данные приведены на момент снимка")
+    window = report.get("window") or {}
+    if window.get("since") or window.get("until") != report.get("generated_at"):
+        notes.append(f"окно: {cell(window.get('since') or 'начало журнала')} — {cell(window.get('until'))}")
+    for warning in report.get("warnings") or []:
+        notes.append(f"{cell(warning.get('code'))}: {cell(warning.get('thread_id'))} — {cell(warning.get('detail'))}")
+    if notes:
+        lines += ["", "Ограничения: " + "; ".join(notes) + "."]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     if os.name == "nt" and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -414,6 +513,8 @@ def main(argv=None):
     parser.add_argument("--since", help="Start of window in ISO 8601 with time zone")
     parser.add_argument("--until", help="End of window in ISO 8601; defaults to the current snapshot")
     parser.add_argument("--output", type=Path, help="Directory for report.json and report.md")
+    parser.add_argument("--format", choices=("markdown", "chat", "json"), default="markdown",
+                        help="Console output format; chat is a compact Russian table report")
     parser.add_argument("--watch", action="store_true", help="Refresh the snapshot until Ctrl+C, without model calls")
     parser.add_argument("--interval", type=float, default=10, help="Refresh interval for --watch in seconds (10)")
     args = parser.parse_args(argv)
@@ -429,7 +530,9 @@ def main(argv=None):
                 (args.output / "report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 (args.output / "report.md").write_text(markdown(result), encoding="utf-8")
             if not args.watch:
-                print(markdown(result), end="")
+                output = {"markdown": markdown, "chat": chat_report,
+                          "json": lambda report: json.dumps(report, ensure_ascii=False, indent=2) + "\n"}
+                print(output[args.format](result), end="")
                 return 0
             total = result["totals"]
             tokens = (total["tokens"] or {}).get("total_tokens")

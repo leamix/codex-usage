@@ -8,7 +8,7 @@ description: Measure token usage and agent runtime for specific local Codex chat
 Run the collector bundled in this skill directory using Python 3.10 or newer:
 
 ```sh
-python3 "${CODEX_HOME:-$HOME/.codex}/skills/codex-usage/codex_usage.py" THREAD_ID --output OUTPUT_DIR
+python3 "${CODEX_HOME:-$HOME/.codex}/skills/codex-usage/codex_usage.py" THREAD_ID --format chat
 ```
 
 Use the actual location of this SKILL.md if installed somewhere else. The collector reads local Codex logs, does not rerun tasks or call models, and has no third-party dependencies.
@@ -17,14 +17,14 @@ On Windows PowerShell, use `py -3` and `Join-Path` to locate the script under `$
 
 Identify the UUID of the requested chat. For the current chat, use available context or `CODEX_THREAD_ID` in the tool environment. For a chat named by the user, use application tools such as `list_threads` if available; clarify if multiple chats match. Do not confuse the UUID with a task number or search unrelated conversation contents for it.
 
-Save the report at the user's requested location or, by default, in an available workspace at `artifacts/measurements/codex-THREAD_ID/`. Do not put user reports in the tool's own repository. For a selected time window, add `--since` and `--until` with time zones. Use `--watch` only when continuous monitoring is requested. An ordinary report needs no background process, hooks, new agents, repeated task execution, or orchestration changes.
+Do not save reports by default. Only if the user explicitly asks to save them, pass `--output` with their requested destination (or a suitable workspace location if none was given). For a selected time window, add `--since` and `--until` with time zones. Use `--watch` only when continuous monitoring is requested. An ordinary report needs no background process, hooks, new agents, repeated task execution, or orchestration changes.
 
-Respond in the language of the user's request unless they explicitly ask for another language. Present a concise summary with a table by model and links to `report.md` and, when useful, `report.json`. Show agent count, step count when reliably available, models, time, and token usage. For each model show its agent count, total agent time, and tokens from `totals.model_usage`. Show overall values, including input, cached input, output, reasoning, and total tokens, separately. Model agent counts cannot be summed to obtain the total: an agent may use multiple models. The collector's CLI and generated Markdown are in English; translate the chat summary, and do not claim the files are localized.
+## Required response contract
 
-Convert seconds to minutes, usually to one decimal place. Distinguish `active_wall_seconds` (active time without double-counting parallel work) from `agent_seconds` (sum of agent time). Round large token counts to thousands or millions for the summary; exact values remain in the report. When comparing runs, use the same boundaries and conditions.
+For an ordinary single-chat report, use `--format chat` and reproduce its complete output without an introduction or additional service details. Translate the labels if the user requests another language while preserving the tables and values. Follow a more specific user request when provided.
 
-Only state a step count if it is reliably available from logs or chat history, and explain what was counted. Otherwise say it is unavailable. `responses_with_usage` counts responses with usage data and is not necessarily a step count.
+The fixed report contains overall agent count, elapsed time with pauses, non-overlapping active time, summed agent time and total input, cached input, output, reasoning and total tokens; tables show each agent and each model with time and usage. Show a separate per-agent model table only when an agent used multiple models. Show zero cache writes and routine completion or quality flags only if requested; do not hide missing data, actual warnings, running agents, unassigned model time or a selected time window. Cached input is included in input, and reasoning in output. Agent time includes tools and waiting. Do not infer step counts from response counts, subscription percentages or cost.
 
-Model time is the part of an agent's active intervals attributed to that model, including tools and waiting; it is not pure model compute time. A `model: null` row, warnings, and active agents indicate limitations of the snapshot. Missing data is not zero. Cached input and reasoning are already part of input and output respectively; do not add them again. Do not convert raw token counts into subscription percentages or present a credit estimate as a measured charge.
+Round token counts to two decimal places in thousands or millions (for example `59,44 млн`), and display times in minutes or hours and minutes. Missing values remain unavailable, not zero. If exact counters or further breakdowns are requested, get them from `--format json` without creating a file. Use the same boundaries and conditions when comparing runs. Only when saving is explicitly requested, add links to the saved Markdown and JSON files.
 
 Run the bundled script with `--help` if parameters are unclear. If the requested local log is unavailable, say so; do not substitute another chat.
