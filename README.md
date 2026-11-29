@@ -38,20 +38,28 @@ Ask Codex in your preferred language:
 
 > Use $codex-usage to report this chat's time and tokens, including all subagents and a breakdown by model.
 
-You can also ask for another chat by name. The agent finds its UUID and creates `report.md` and `report.json`; the reports contain usage data, not message or tool contents.
+You can also ask for another chat by name. The agent finds its UUID, responds in the language of your request, and creates `report.md` and `report.json`; the reports contain usage data, not message or tool contents. The generated Markdown and CLI output are in English.
 
 ### Example agent response
 
 The agent's summary can look like this; exact wording and links depend on the chat and output location:
 
-> **Chat usage** — 1 agent; step count unavailable.
+> **Chat usage** — 1 agent; step count unavailable; 29 responses with usage recorded.
 >
-> | Model | Agents | Agent time | Tokens |
-> | --- | ---: | ---: | ---: |
-> | gpt-6.1-terra | 1 | 5.3 min | 1.93M |
-> | Unknown model | 1 | 0.01 min | unavailable |
+> | Model | Agents | Agent time | Input | Cached input | Output | Reasoning | Total |
+> | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+> | gpt-6.1-terra | 1 | 5.3 min | 1.92M | 1.85M | 13.62K | 1.63K | 1.93M |
 >
-> Overall active time: **5.3 min**; total agent time: **5.3 min**. Input: **1.92M tokens**, including **1.85M cached**; output: **13.62K**; total: **1.93M**.
+> | Overall | Value |
+> | --- | ---: |
+> | Active time, without double-counting parallel work | 5.3 min |
+> | Total agent time, including overlaps | 5.3 min |
+> | Elapsed time, including pauses | 7.4 min |
+> | Input tokens | 1.92M |
+> | Cached input tokens, included in input | 1.85M |
+> | Output tokens | 13.62K |
+> | Reasoning tokens, included in output | 1.63K |
+> | Total tokens | 1.93M |
 >
 > This chat is still active, so the report is a snapshot. The unknown-model interval occurred before the first model was recorded. See `report.md` and `report.json` for exact values.
 
